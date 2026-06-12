@@ -18,8 +18,8 @@ A Python-based Discord bot that allows you to securely manage and control your P
 
 1. **Clone the repository:**
    ```bash
-   git clone <repository_url>
-   cd <repository_folder>
+   git clone https://github.com/v2tofy/Remoti.git
+   cd Remoti
    ```
 
 2. **Install dependencies:**

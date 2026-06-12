@@ -5,6 +5,9 @@ import socket
 import subprocess
 import time
 import sys
+from dotenv import load_dotenv
+
+load_dotenv() # Loads variables from .env file into the environment
 
 # Replace "YOUR_BOT_TOKEN_HERE" with your actual Discord bot token
 TOKEN = os.environ.get("DISCORD_TOKEN", "YOUR_BOT_TOKEN_HERE")

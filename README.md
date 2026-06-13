@@ -50,7 +50,6 @@ A Python-based Discord bot that allows you to securely manage and control your P
 - `!delete <file>` - Delete a file from the current directory.
 - `!open <file>` - Open a file on the PC using its default application.
 - `!rename <old> <new>` - Rename a file or change its extension.
-- `!changeext <file> <ext>` - Change only the file extension.
 - `!ps <command>` - Run a PowerShell command on the PC.
 
 ## Security Warning

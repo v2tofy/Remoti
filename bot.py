@@ -5,6 +5,7 @@ import socket
 import subprocess
 import time
 import sys
+import asyncio
 from dotenv import load_dotenv
 
 load_dotenv() # Loads variables from .env file into the environment
@@ -64,7 +65,6 @@ async def on_ready():
     print('  !delete <file>  - Delete a file from the current directory')
     print('  !open <file>    - Open a file on the PC')
     print('  !rename <old> <new> - Rename a file or change its extension')
-    print('  !changeext <file> <ext> - Change only the file extension')
     print('  !ps <command>   - Run a PowerShell command on the PC')
 
 @bot.event
@@ -114,21 +114,19 @@ async def select(ctx, name: str):
 async def list_files(ctx):
     """Lists all files and folders in the bot's current directory."""
     try:
-        items = os.listdir(current_directory)
-        if not items:
+        folders = []
+        files = []
+        with os.scandir(current_directory) as entries:
+            for entry in entries:
+                if entry.is_dir():
+                    folders.append(f"📁 {entry.name}")
+                else:
+                    files.append(f"📄 {entry.name}")
+                    
+        if not folders and not files:
             await ctx.send(f"The folder `{current_directory}` is empty.")
             return
             
-        # Separate folders and files for better formatting
-        folders = []
-        files = []
-        for item in items:
-            item_path = os.path.join(current_directory, item)
-            if os.path.isdir(item_path):
-                folders.append(f"📁 {item}")
-            else:
-                files.append(f"📄 {item}")
-                
         # Combine them (folders first)
         output = "\n".join(folders + files)
         
@@ -152,17 +150,15 @@ async def cd(ctx, *, path: str):
         # Handle '..' to go up one level
         if path == '..':
             new_dir = os.path.dirname(current_directory)
+        elif os.path.isabs(path):
+            new_dir = path
         else:
-            # Support both absolute paths (e.g. C:\Users) and relative paths
-            if os.path.isabs(path):
-                new_dir = path
-            else:
-                new_dir = os.path.join(current_directory, path)
+            new_dir = os.path.join(current_directory, path)
                 
         # Normalize the path (resolves any extra ../ or ./)
         new_dir = os.path.abspath(new_dir)
         
-        if os.path.exists(new_dir) and os.path.isdir(new_dir):
+        if os.path.isdir(new_dir):
             current_directory = new_dir
             await ctx.send(f"Changed directory to: `{current_directory}`")
         else:
@@ -179,7 +175,7 @@ async def getfile(ctx, *, filename: str):
     safe_filename = os.path.basename(filename)
     file_path = os.path.join(current_directory, safe_filename)
     
-    if os.path.exists(file_path) and os.path.isfile(file_path):
+    if os.path.isfile(file_path):
         try:
             # Check file size (Discord has a 25MB limit for most users)
             file_size_mb = os.path.getsize(file_path) / (1024 * 1024)
@@ -224,7 +220,7 @@ async def delete(ctx, *, filename: str):
     safe_filename = os.path.basename(filename)
     file_path = os.path.join(current_directory, safe_filename)
     
-    if os.path.exists(file_path) and os.path.isfile(file_path):
+    if os.path.isfile(file_path):
         try:
             os.remove(file_path)
             await ctx.send(f"🗑️ **Deleted** `{safe_filename}`.")
@@ -242,7 +238,7 @@ async def open(ctx, *, filename: str):
     safe_filename = os.path.basename(filename)
     file_path = os.path.join(current_directory, safe_filename)
     
-    if os.path.exists(file_path) and os.path.isfile(file_path):
+    if os.path.isfile(file_path):
         try:
             # os.startfile is specifically for Windows
             if os.name == 'nt':
@@ -265,7 +261,7 @@ async def rename(ctx, old_name: str, new_name: str):
     old_path = os.path.join(current_directory, safe_old)
     new_path = os.path.join(current_directory, safe_new)
     
-    if os.path.exists(old_path) and os.path.isfile(old_path):
+    if os.path.isfile(old_path):
         try:
             os.rename(old_path, new_path)
             await ctx.send(f"📝 **Renamed** `{safe_old}` to `{safe_new}`.")
@@ -276,54 +272,34 @@ async def rename(ctx, old_name: str, new_name: str):
     else:
         await ctx.send(f"❌ **File not found**: `{safe_old}`.")
 
-@bot.command()
-@check_if_selected()
-async def changeext(ctx, filename: str, new_ext: str):
-    """Changes the extension of a file (e.g., !changeext image.jpg png)."""
-    safe_filename = os.path.basename(filename)
-    old_path = os.path.join(current_directory, safe_filename)
-    
-    if os.path.exists(old_path) and os.path.isfile(old_path):
-        # Remove leading dot if user provided one
-        if new_ext.startswith('.'):
-            new_ext = new_ext[1:]
-            
-        base_name = os.path.splitext(safe_filename)[0]
-        new_filename = f"{base_name}.{new_ext}"
-        new_path = os.path.join(current_directory, new_filename)
-        
-        try:
-            os.rename(old_path, new_path)
-            await ctx.send(f"📝 **Changed extension**: `{safe_filename}` is now `{new_filename}`.")
-        except PermissionError:
-            await ctx.send(f"❌ **Access Denied**: Cannot rename `{safe_filename}`.")
-        except Exception as e:
-            await ctx.send(f"❌ **Failed to change extension**: {e}")
-    else:
-        await ctx.send(f"❌ **File not found**: `{safe_filename}`.")
-
 @bot.command(name='ps', aliases=['powershell'])
 @check_if_selected()
 async def run_powershell(ctx, *, command: str):
     """Runs a PowerShell command on the PC and returns the output."""
     async with ctx.typing():
         try:
-            # Run PowerShell command with NoProfile in the current active directory
-            result = subprocess.run(
-                ["powershell", "-NoProfile", "-Command", command],
-                capture_output=True,
-                text=True,
-                cwd=current_directory,
-                timeout=30  # 30-second timeout to avoid hanging indefinitely
+            # Run PowerShell command asynchronously
+            process = await asyncio.create_subprocess_exec(
+                "powershell", "-NoProfile", "-Command", command,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                cwd=current_directory
             )
             
+            try:
+                stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=30)
+            except asyncio.TimeoutError:
+                process.kill()
+                await ctx.send("❌ **Timeout Error**: The command took longer than 30 seconds to execute.")
+                return
+            
             output = ""
-            if result.stdout:
-                output += result.stdout
-            if result.stderr:
+            if stdout:
+                output += stdout.decode('utf-8', errors='replace')
+            if stderr:
                 if output:
                     output += "\n"
-                output += f"--- Error Output ---\n{result.stderr}"
+                output += f"--- Error Output ---\n{stderr.decode('utf-8', errors='replace')}"
                 
             if not output.strip():
                 await ctx.send("✅ Command executed successfully with no output.")
